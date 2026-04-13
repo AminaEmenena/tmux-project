@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# tmux-project — Spin up a tmux session for a project with a 2x2 pane grid.
+#
+# Usage:
+#   tmux-project <project-path> [session-name]
+#   tmux-project ~/Documents/projects/github-ops-dashboard ops
+#   tmux-project .                        # uses current dir, basename as session name
+#
+# Each session gets:
+#   - 4 panes in a 2x2 grid, all cd'd into the project
+#   - Pane 1 (top-left):     empty shell (your main workspace)
+#   - Pane 2 (top-right):    empty shell
+#   - Pane 3 (bottom-left):  empty shell
+#   - Pane 4 (bottom-right): empty shell
+#
+# For worktrees: pass --worktree <path> to add a new window for that worktree.
+#   tmux-project ~/projects/myapp --worktree ~/projects/myapp-feature
+
+set -euo pipefail
+
+usage() {
+    echo "Usage: tmux-project <project-path> [session-name] [--worktree <path>]..."
+    echo ""
+    echo "Examples:"
+    echo "  tmux-project ~/projects/myapp"
+    echo "  tmux-project ~/projects/myapp dashboard"
+    echo "  tmux-project ~/projects/myapp --worktree ~/projects/myapp-wt1"
+    echo "  tmux-project .  # uses current dir"
+    exit 1
+}
+
+create_grid() {
+    local session="$1"
+    local window="$2"
+    local dir="$3"
+    local target="${session}:${window}"
+
+    # Build a clean 2x2 grid using exact percentages:
+    #   Pane 1 (top-left)  | Pane 2 (top-right)
+    #   --------------------|--------------------
+    #   Pane 3 (bottom-left)| Pane 4 (bottom-right)
+
+    # Split top/bottom (pane 1 = top, new pane = bottom)
+    tmux split-window -v -t "${target}.1" -c "$dir" -l 50%
+    # Split top half left/right (pane 1 = top-left, new = top-right)
+    tmux split-window -h -t "${target}.1" -c "$dir" -l 50%
+    # Split bottom half left/right (pane 3 = bottom-left, new = bottom-right)
+    tmux split-window -h -t "${target}.3" -c "$dir" -l 50%
+
+    tmux select-pane -t "${target}.1"
+}
+
+# --- Parse args ---
+if [[ $# -lt 1 ]]; then
+    usage
+fi
+
+PROJECT_PATH="$(cd "$1" && pwd)"
+shift
+
+# Session name: explicit arg or basename of project
+SESSION_NAME=""
+WORKTREES=()
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --worktree)
+            shift
+            [[ $# -eq 0 ]] && usage
+            WORKTREES+=("$(cd "$1" && pwd)")
+            shift
+            ;;
+        --help|-h)
+            usage
+            ;;
+        *)
+            SESSION_NAME="$1"
+            shift
+            ;;
+    esac
+done
+
+if [[ -z "$SESSION_NAME" ]]; then
+    SESSION_NAME="$(basename "$PROJECT_PATH")"
+fi
+
+# Sanitize session name (tmux doesn't like dots or colons)
+SESSION_NAME="${SESSION_NAME//./-}"
+SESSION_NAME="${SESSION_NAME//:/-}"
+
+# --- Create or attach ---
+if tmux has-session -t "$SESSION_NAME" 2>/dev/null; then
+    echo "Session '$SESSION_NAME' already exists. Attaching..."
+    if [[ -z "${TMUX:-}" ]]; then
+        exec tmux attach-session -t "$SESSION_NAME"
+    else
+        tmux switch-client -t "$SESSION_NAME"
+        exit 0
+    fi
+fi
+
+# Create session with first window
+tmux new-session -d -s "$SESSION_NAME" -c "$PROJECT_PATH" -n "main"
+
+# Create the 2x2 grid in the main window
+create_grid "$SESSION_NAME" "main" "$PROJECT_PATH"
+
+# Create windows for each worktree
+for wt in "${WORKTREES[@]+"${WORKTREES[@]}"}"; do
+    wt_name="$(basename "$wt")"
+    tmux new-window -t "$SESSION_NAME" -n "$wt_name" -c "$wt"
+    create_grid "$SESSION_NAME" "$wt_name" "$wt"
+done
+
+# Attach
+if [[ -z "${TMUX:-}" ]]; then
+    exec tmux attach-session -t "$SESSION_NAME"
+else
+    tmux switch-client -t "$SESSION_NAME"
+fi
