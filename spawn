@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# spawn — Create isolated git worktree panes with Claude (or any agent) in tmux.
+#
+# Usage:
+#   spawn              - split one new pane with a worktree + claude
+#   spawn 4            - create 4 panes, each with its own worktree + claude
+#   spawn fix-auth     - split a pane with a named worktree branch
+#   spawn fix-auth refactor-api add-charts  - named multi-pane session
+#
+# Requirements: git, tmux, claude (on PATH)
+
+set -euo pipefail
+
+AGENT_CMD="${SPAWN_AGENT_CMD:-claude}"
+
+usage() {
+    echo "Usage: spawn [count | branch1 branch2 ...]"
+    echo ""
+    echo "Examples:"
+    echo "  spawn              # one new worktree pane"
+    echo "  spawn 4            # 4 worktree panes in a new session"
+    echo "  spawn fix-auth     # one pane, named branch"
+    echo "  spawn fix-auth refactor-api add-charts"
+    echo ""
+    echo "Environment:"
+    echo "  SPAWN_AGENT_CMD    command to run in each pane (default: claude)"
+    exit 1
+}
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    echo "Error: not in a git repo"
+    exit 1
+}
+
+repo_name=$(basename "$repo_root")
+tree_dir="${repo_root}-trees"
+mkdir -p "$tree_dir"
+
+make_worktree() {
+    local branch="$1"
+    local wt_path="$tree_dir/$branch"
+    if [[ ! -d "$wt_path" ]]; then
+        git worktree add "$wt_path" -b "$branch" 2>/dev/null || \
+        git worktree add "$wt_path" "$branch" 2>/dev/null || \
+        { echo "Failed to create worktree for '$branch'" >&2; return 1; }
+    fi
+    echo "$wt_path"
+}
+
+gen_branch() {
+    echo "agent-$(date +%s)-$1"
+}
+
+# --- No args: one new pane ---
+if [[ $# -eq 0 ]]; then
+    branch=$(gen_branch 1)
+    wt_path=$(make_worktree "$branch")
+    tmux split-window -h -c "$wt_path" "$AGENT_CMD"
+    tmux select-layout tiled
+    exit 0
+fi
+
+# --- Help ---
+if [[ "$1" == "--help" || "$1" == "-h" ]]; then
+    usage
+fi
+
+# --- Single numeric arg: N panes ---
+if [[ $# -eq 1 && "$1" =~ ^[0-9]+$ ]]; then
+    count=$1
+    session="${repo_name}-agents"
+
+    branch=$(gen_branch 1)
+    wt_path=$(make_worktree "$branch")
+    tmux new-session -d -s "$session" -c "$wt_path" "$AGENT_CMD"
+
+    for i in $(seq 2 "$count"); do
+        branch=$(gen_branch "$i")
+        wt_path=$(make_worktree "$branch") || continue
+        tmux split-window -t "$session" -c "$wt_path" "$AGENT_CMD"
+        tmux select-layout -t "$session" tiled
+    done
+
+    tmux select-layout -t "$session" tiled
+
+    if [[ -z "${TMUX:-}" ]]; then
+        exec tmux attach-session -t "$session"
+    else
+        tmux switch-client -t "$session"
+    fi
+    exit 0
+fi
+
+# --- Single named arg: one pane ---
+if [[ $# -eq 1 ]]; then
+    wt_path=$(make_worktree "$1")
+    tmux split-window -h -c "$wt_path" "$AGENT_CMD"
+    tmux select-layout tiled
+    exit 0
+fi
+
+# --- Multiple named args: full session ---
+session="${repo_name}-agents"
+first="$1"
+shift
+
+wt_path=$(make_worktree "$first")
+tmux new-session -d -s "$session" -c "$wt_path" "$AGENT_CMD"
+
+for branch in "$@"; do
+    wt_path=$(make_worktree "$branch") || continue
+    tmux split-window -t "$session" -c "$wt_path" "$AGENT_CMD"
+    tmux select-layout -t "$session" tiled
+done
+
+tmux select-layout -t "$session" tiled
+
+if [[ -z "${TMUX:-}" ]]; then
+    exec tmux attach-session -t "$session"
+else
+    tmux switch-client -t "$session"
+fi

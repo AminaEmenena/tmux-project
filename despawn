@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# despawn — Clean up worktrees created by spawn.
+#
+# Usage:
+#   despawn            - remove all worktrees for current repo
+#   despawn --force    - remove even dirty worktrees
+
+set -euo pipefail
+
+force=false
+[[ "${1:-}" == "--force" || "${1:-}" == "-f" ]] && force=true
+
+repo_root=$(git rev-parse --show-toplevel 2>/dev/null) || {
+    echo "Error: not in a git repo"
+    exit 1
+}
+
+tree_dir="${repo_root}-trees"
+
+if [[ ! -d "$tree_dir" ]]; then
+    echo "No worktrees to clean up."
+    exit 0
+fi
+
+echo "Cleaning up worktrees in $tree_dir..."
+git worktree prune
+
+for wt in "$tree_dir"/*/; do
+    [[ -d "$wt" ]] || continue
+    name=$(basename "$wt")
+    if $force; then
+        git worktree remove --force "$wt" 2>/dev/null && echo "  removed: $name" || echo "  failed: $name"
+    else
+        git worktree remove "$wt" 2>/dev/null && echo "  removed: $name" || echo "  skipped (dirty): $name"
+    fi
+done
+
+rmdir "$tree_dir" 2>/dev/null && echo "Cleaned up $tree_dir" || echo "Some worktrees remain in $tree_dir"

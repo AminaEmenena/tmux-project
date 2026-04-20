@@ -1,6 +1,12 @@
 # tmux-project
 
-Spin up a tmux session for any project with a clean 2x2 pane grid. One command, instant multi-pane workspace.
+Tmux workspace tools: multi-pane project layouts and parallel agent worktrees.
+
+## Tools
+
+### `tmux-project` — Multi-pane layout
+
+Spin up a tmux session with a clean 2x2 pane grid for any project directory.
 
 ```
 ┌─────────────────┬─────────────────┐
@@ -12,43 +18,61 @@ Spin up a tmux session for any project with a clean 2x2 pane grid. One command, 
 └─────────────────┴─────────────────┘
 ```
 
+```bash
+tmux-project ~/projects/myapp
+tmux-project ~/projects/myapp ops          # custom session name
+tmux-project .                             # current directory
+tmux-project ~/projects/myapp --worktree ~/projects/myapp-feature
+```
+
+### `spawn` — Parallel agent worktrees
+
+Run multiple AI agents (Claude, etc.) in isolated git worktrees so they don't conflict with each other.
+
+```bash
+spawn              # one new pane with its own worktree + claude
+spawn 4            # 4 panes in a new session, each isolated
+spawn fix-auth     # one pane, named branch
+spawn fix-auth refactor-api add-charts   # full session, named branches
+```
+
+Each pane gets its own git worktree (a full working copy on its own branch), so agents can edit files independently without merge conflicts.
+
+Set `SPAWN_AGENT_CMD` to use a different command (default: `claude`):
+
+```bash
+SPAWN_AGENT_CMD="aider" spawn 3
+```
+
+### `despawn` — Clean up worktrees
+
+```bash
+despawn            # remove worktrees for current repo
+despawn --force    # remove even dirty worktrees
+```
+
 ## Install
 
 ```bash
-cp tmux-project ~/.local/bin/
-chmod +x ~/.local/bin/tmux-project
+cp tmux-project spawn despawn ~/.local/bin/
+chmod +x ~/.local/bin/tmux-project ~/.local/bin/spawn ~/.local/bin/despawn
 ```
 
 Make sure `~/.local/bin` is in your `PATH`.
 
-## Usage
+Or source the shell function version (add to `.zshrc`):
 
 ```bash
-# Basic — 4-pane grid, session named after the directory
-tmux-project ~/projects/myapp
-
-# Custom session name
-tmux-project ~/projects/myapp ops
-
-# Current directory
-tmux-project .
-
-# With git worktree windows (each gets its own 4-pane grid)
-tmux-project ~/projects/myapp --worktree ~/projects/myapp-feature
+source /path/to/tmux-project/spawn.sh
 ```
 
-If the session already exists, it attaches to it instead of creating a new one.
+## Requirements
+
+- `git`
+- `tmux`
+- `claude` (or whatever agent CLI you use)
 
 ## Recommended setup
-
-### Ghostty
-
-Set a larger default window size in `~/.config/ghostty/config`:
-
-```
-window-width = 220
-window-height = 60
-```
 
 ### tmux
 
@@ -61,7 +85,7 @@ set -g pane-border-status top
 
 ### fastfetch / neofetch
 
-If you run a splash screen on shell startup, skip it in tmux splits to keep panes clean:
+Skip splash screens in tmux splits:
 
 ```bash
 if [[ -z "$TMUX" ]] || [[ "$(tmux display-message -p '#{window_panes}')" == "1" ]]; then
